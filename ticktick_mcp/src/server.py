@@ -4,6 +4,7 @@ import os
 import logging
 from datetime import datetime, timezone, date, timedelta
 from typing import Dict, List, Any, Optional
+from zoneinfo import ZoneInfo
 
 from mcp.server.fastmcp import FastMCP
 from dotenv import load_dotenv
@@ -436,41 +437,173 @@ async def delete_project(project_id: str) -> str:
 
 PRIORITY_MAP = {0: "None", 1: "Low", 3: "Medium", 5: "High"}
 
-def _is_task_due_today(task: Dict[str, Any]) -> bool:
-    """Check if a task is due today."""
+# Default timezone for date-based filtering (Eastern Time)
+DEFAULT_TIMEZONE = "America/New_York"
+
+
+def _get_timezone(tz_str: str) -> ZoneInfo:
+    """
+    Get a ZoneInfo object from a timezone string.
+
+    Args:
+        tz_str: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC')
+
+    Returns:
+        ZoneInfo object for the specified timezone
+
+    Raises:
+        ValueError: If the timezone string is invalid
+    """
+    try:
+        return ZoneInfo(tz_str)
+    except Exception as e:
+        raise ValueError(f"Invalid timezone '{tz_str}': {e}")
+
+
+def _get_day_boundaries_utc(target_date: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    """
+    Get the UTC datetime boundaries for a given local date.
+
+    Args:
+        target_date: The local date to get boundaries for
+        tz: The timezone to interpret the date in
+
+    Returns:
+        Tuple of (start_of_day_utc, end_of_day_utc) as timezone-aware UTC datetimes
+
+    Example:
+        For December 2nd in America/New_York (EST, UTC-5):
+        - Local start: 2025-12-02T00:00:00-05:00 -> UTC: 2025-12-02T05:00:00Z
+        - Local end: 2025-12-02T23:59:59.999999-05:00 -> UTC: 2025-12-03T04:59:59.999999Z
+    """
+    # Create start of day in local timezone
+    local_start = datetime(
+        target_date.year, target_date.month, target_date.day,
+        0, 0, 0, 0, tzinfo=tz
+    )
+
+    # Create end of day in local timezone (23:59:59.999999)
+    local_end = datetime(
+        target_date.year, target_date.month, target_date.day,
+        23, 59, 59, 999999, tzinfo=tz
+    )
+
+    # Convert to UTC
+    start_utc = local_start.astimezone(timezone.utc)
+    end_utc = local_end.astimezone(timezone.utc)
+
+    return start_utc, end_utc
+
+
+def _parse_task_datetime(date_str: str) -> datetime:
+    """
+    Parse a task datetime string from TickTick API.
+
+    Args:
+        date_str: DateTime string from TickTick (e.g., '2025-12-02T23:00:00.000+0000')
+
+    Returns:
+        Timezone-aware datetime object in UTC
+
+    Raises:
+        ValueError: If the date string cannot be parsed
+    """
+    return datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%S.%f%z")
+
+
+def _is_task_due_today(task: Dict[str, Any], tz_str: str = DEFAULT_TIMEZONE) -> bool:
+    """
+    Check if a task is due today in the specified timezone.
+
+    Args:
+        task: Task dictionary from TickTick API
+        tz_str: Timezone identifier (default: America/New_York)
+
+    Returns:
+        True if the task's due date falls within today's date in the specified timezone
+    """
     due_date = task.get('dueDate')
     if not due_date:
         return False
-    
+
     try:
-        task_due_date = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z").date()
-        today_date = datetime.now(timezone.utc).date()
-        return task_due_date == today_date
+        tz = _get_timezone(tz_str)
+        task_due = _parse_task_datetime(due_date)
+
+        # Get today's date in the user's timezone
+        now_local = datetime.now(tz)
+        today_local = now_local.date()
+
+        # Get the UTC boundaries for today in the user's timezone
+        start_utc, end_utc = _get_day_boundaries_utc(today_local, tz)
+
+        # Check if task due date falls within today's boundaries
+        return start_utc <= task_due <= end_utc
     except (ValueError, TypeError):
         return False
 
-def _is_task_overdue(task: Dict[str, Any]) -> bool:
-    """Check if a task is overdue."""
+def _is_task_overdue(task: Dict[str, Any], tz_str: str = DEFAULT_TIMEZONE) -> bool:
+    """
+    Check if a task is overdue based on the specified timezone.
+
+    A task is overdue if its due date is before the start of today in the user's timezone.
+
+    Args:
+        task: Task dictionary from TickTick API
+        tz_str: Timezone identifier (default: America/New_York)
+
+    Returns:
+        True if the task's due date is before today's start in the specified timezone
+    """
     due_date = task.get('dueDate')
     if not due_date:
         return False
-    
+
     try:
-        task_due = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z")
-        return task_due < datetime.now(timezone.utc)
+        tz = _get_timezone(tz_str)
+        task_due = _parse_task_datetime(due_date)
+
+        # Get today's date in the user's timezone
+        now_local = datetime.now(tz)
+        today_local = now_local.date()
+
+        # Get the start of today in UTC (tasks due before this are overdue)
+        start_of_today_utc, _ = _get_day_boundaries_utc(today_local, tz)
+
+        # Task is overdue if its due date is before the start of today
+        return task_due < start_of_today_utc
     except (ValueError, TypeError):
         return False
 
-def _is_task_due_in_days(task: Dict[str, Any], days: int) -> bool:
-    """Check if a task is due in exactly X days."""
+def _is_task_due_in_days(task: Dict[str, Any], days: int, tz_str: str = DEFAULT_TIMEZONE) -> bool:
+    """
+    Check if a task is due in exactly X days from today in the specified timezone.
+
+    Args:
+        task: Task dictionary from TickTick API
+        days: Number of days from today (0 = today, 1 = tomorrow, etc.)
+        tz_str: Timezone identifier (default: America/New_York)
+
+    Returns:
+        True if the task's due date falls within the target date in the specified timezone
+    """
     due_date = task.get('dueDate')
     if not due_date:
         return False
-    
+
     try:
-        task_due_date = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z").date()
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
-        return task_due_date == target_date
+        tz = _get_timezone(tz_str)
+        task_due = _parse_task_datetime(due_date)
+
+        # Get today's date in the user's timezone and add the specified days
+        now_local = datetime.now(tz)
+        target_date_local = (now_local + timedelta(days=days)).date()
+
+        # Get the UTC boundaries for the target date in the user's timezone
+        start_utc, end_utc = _get_day_boundaries_utc(target_date_local, tz)
+
+        # Check if task due date falls within the target date's boundaries
+        return start_utc <= task_due <= end_utc
     except (ValueError, TypeError):
         return False
 
@@ -632,125 +765,190 @@ async def get_tasks_by_priority(priority_id: int) -> str:
         return f"Error retrieving projects: {str(e)}"
 
 @mcp.tool()
-async def get_tasks_due_today() -> str:
-    """Get all tasks from TickTick that are due today. Ignores closed projects."""
+async def get_tasks_due_today(timezone: str = DEFAULT_TIMEZONE) -> str:
+    """
+    Get all tasks from TickTick that are due today. Ignores closed projects.
+
+    Args:
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
+    """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
+    # Validate timezone
+    try:
+        _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
+
         def today_filter(task: Dict[str, Any]) -> bool:
-            return _is_task_due_today(task)
-        
-        return _get_project_tasks_by_filter(projects, today_filter, "due today")
-        
+            return _is_task_due_today(task, timezone)
+
+        return _get_project_tasks_by_filter(projects, today_filter, f"due today ({timezone})")
+
     except Exception as e:
         logger.error(f"Error in get_tasks_due_today: {e}")
         return f"Error retrieving projects: {str(e)}"
 
 @mcp.tool()
-async def get_overdue_tasks() -> str:
-    """Get all overdue tasks from TickTick. Ignores closed projects."""
+async def get_overdue_tasks(timezone: str = DEFAULT_TIMEZONE) -> str:
+    """
+    Get all overdue tasks from TickTick. Ignores closed projects.
+
+    Args:
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
+    """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
+    # Validate timezone
+    try:
+        _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
+
         def overdue_filter(task: Dict[str, Any]) -> bool:
-            return _is_task_overdue(task)
-        
-        return _get_project_tasks_by_filter(projects, overdue_filter, "overdue")
-        
+            return _is_task_overdue(task, timezone)
+
+        return _get_project_tasks_by_filter(projects, overdue_filter, f"overdue ({timezone})")
+
     except Exception as e:
         logger.error(f"Error in get_overdue_tasks: {e}")
         return f"Error retrieving projects: {str(e)}"
 
 @mcp.tool()
-async def get_tasks_due_tomorrow() -> str:
-    """Get all tasks from TickTick that are due today. Ignores closed projects."""
+async def get_tasks_due_tomorrow(timezone: str = DEFAULT_TIMEZONE) -> str:
+    """
+    Get all tasks from TickTick that are due tomorrow. Ignores closed projects.
+
+    Args:
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
+    """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
+    # Validate timezone
+    try:
+        _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
-        def today_filter(task: Dict[str, Any]) -> bool:
-            return _is_task_due_in_days(task, 1)
-        
-        return _get_project_tasks_by_filter(projects, today_filter, "due today")
-        
+
+        def tomorrow_filter(task: Dict[str, Any]) -> bool:
+            return _is_task_due_in_days(task, 1, timezone)
+
+        return _get_project_tasks_by_filter(projects, tomorrow_filter, f"due tomorrow ({timezone})")
+
     except Exception as e:
-        logger.error(f"Error in get_tasks_due_today: {e}")
+        logger.error(f"Error in get_tasks_due_tomorrow: {e}")
         return f"Error retrieving projects: {str(e)}"
     
 @mcp.tool()
-async def get_tasks_due_in_days(days: int) -> str:
+async def get_tasks_due_in_days(days: int, timezone: str = DEFAULT_TIMEZONE) -> str:
     """
     Get all tasks from TickTick that are due in exactly X days. Ignores closed projects.
-    
+
     Args:
         days: Number of days from today (0 = today, 1 = tomorrow, etc.)
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
     """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
     if days < 0:
         return "Days must be a non-negative integer."
-    
+
+    # Validate timezone
+    try:
+        _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
+
         def days_filter(task: Dict[str, Any]) -> bool:
-            return _is_task_due_in_days(task, days)
-        
+            return _is_task_due_in_days(task, days, timezone)
+
         day_description = "today" if days == 0 else f"in {days} day{'s' if days != 1 else ''}"
-        return _get_project_tasks_by_filter(projects, days_filter, f"due {day_description}")
-        
+        return _get_project_tasks_by_filter(projects, days_filter, f"due {day_description} ({timezone})")
+
     except Exception as e:
         logger.error(f"Error in get_tasks_due_in_days: {e}")
         return f"Error retrieving projects: {str(e)}"
 
 @mcp.tool()
-async def get_tasks_due_this_week() -> str:
-    """Get all tasks from TickTick that are due within the next 7 days. Ignores closed projects."""
+async def get_tasks_due_this_week(timezone: str = DEFAULT_TIMEZONE) -> str:
+    """
+    Get all tasks from TickTick that are due within the next 7 days. Ignores closed projects.
+
+    Args:
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
+    """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
+    # Validate timezone
+    try:
+        tz = _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
+
         def week_filter(task: Dict[str, Any]) -> bool:
             due_date = task.get('dueDate')
             if not due_date:
                 return False
-            
+
             try:
-                task_due_date = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z").date()
-                today = datetime.now(timezone.utc).date()
-                week_from_today = today + timedelta(days=7)
-                return today <= task_due_date <= week_from_today
+                task_due = _parse_task_datetime(due_date)
+
+                # Get today's date in the user's timezone
+                now_local = datetime.now(tz)
+                today_local = now_local.date()
+                week_from_today_local = today_local + timedelta(days=7)
+
+                # Get UTC boundaries for today (start) and 7 days from now (end)
+                start_utc, _ = _get_day_boundaries_utc(today_local, tz)
+                _, end_utc = _get_day_boundaries_utc(week_from_today_local, tz)
+
+                # Check if task due date falls within this week's range
+                return start_utc <= task_due <= end_utc
             except (ValueError, TypeError):
                 return False
-        
-        return _get_project_tasks_by_filter(projects, week_filter, "due this week")
-        
+
+        return _get_project_tasks_by_filter(projects, week_filter, f"due this week ({timezone})")
+
     except Exception as e:
         logger.error(f"Error in get_tasks_due_this_week: {e}")
         return f"Error retrieving projects: {str(e)}"
@@ -886,54 +1084,74 @@ async def batch_create_tasks(tasks: List[Dict[str, Any]]) -> str:
 # New MCP Tools for Getting things done framework (Priority / Due Dates)
 
 @mcp.tool()
-async def get_engaged_tasks() -> str:
+async def get_engaged_tasks(timezone: str = DEFAULT_TIMEZONE) -> str:
     """
     Get all tasks from TickTick that are "Engaged".
     This includes tasks marked as high priority (5), due today or overdue.
+
+    Args:
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
     """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
+    # Validate timezone
+    try:
+        _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
+
         def engaged_filter(task: Dict[str, Any]) -> bool:
             is_high_priority = task.get('priority', 0) == 5
-            is_overdue = _is_task_overdue(task)
-            is_today = _is_task_due_today(task)
+            is_overdue = _is_task_overdue(task, timezone)
+            is_today = _is_task_due_today(task, timezone)
             return is_high_priority or is_overdue or is_today
-        
-        return _get_project_tasks_by_filter(projects, engaged_filter, "engaged")
-        
+
+        return _get_project_tasks_by_filter(projects, engaged_filter, f"engaged ({timezone})")
+
     except Exception as e:
         logger.error(f"Error in get_engaged_tasks: {e}")
         return f"Error retrieving projects: {str(e)}"
 
 @mcp.tool()
-async def get_next_tasks() -> str:
+async def get_next_tasks(timezone: str = DEFAULT_TIMEZONE) -> str:
     """
     Get all tasks from TickTick that are "Next".
     This includes tasks marked as medium priority (3) or due tomorrow.
+
+    Args:
+        timezone: Timezone identifier (e.g., 'America/New_York', 'Europe/London', 'UTC').
+                  Defaults to 'America/New_York' (Eastern Time).
     """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
+    # Validate timezone
+    try:
+        _get_timezone(timezone)
+    except ValueError as e:
+        return str(e)
+
     try:
         projects = ticktick.get_projects()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
-        
+
         def next_filter(task: Dict[str, Any]) -> bool:
             is_medium_priority = task.get('priority', 0) == 3
-            is_due_tomorrow = _is_task_due_in_days(task, 1)
+            is_due_tomorrow = _is_task_due_in_days(task, 1, timezone)
             return is_medium_priority or is_due_tomorrow
-        
-        return _get_project_tasks_by_filter(projects, next_filter, "next")
-        
+
+        return _get_project_tasks_by_filter(projects, next_filter, f"next ({timezone})")
+
     except Exception as e:
         logger.error(f"Error in get_next_tasks: {e}")
         return f"Error retrieving projects: {str(e)}"
