@@ -110,6 +110,29 @@ def format_project(project: Dict) -> str:
     
     return formatted
 
+def _get_projects_with_inbox() -> List[Dict]:
+    """Helper to get projects list including Inbox if configured."""
+    projects = ticktick.get_projects()
+    if 'error' in projects:
+        return projects
+        
+    inbox_id = os.getenv("TICKTICK_INBOX_ID")
+    if inbox_id:
+        # Check if inbox is already there
+        if not any(p.get('id') == inbox_id for p in projects):
+            # Create a minimal project object for Inbox
+            inbox_project = {
+                "id": inbox_id, 
+                "name": "Inbox", 
+                "kind": "TASK",
+                "color": None,
+                "viewMode": "list"
+            }
+            # Insert at the beginning
+            projects.insert(0, inbox_project)
+            
+    return projects
+
 # MCP Tools
 
 @mcp.tool()
@@ -120,7 +143,7 @@ async def get_projects() -> str:
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -187,6 +210,19 @@ async def get_project_tasks(project_id: str) -> str:
     except Exception as e:
         logger.error(f"Error in get_project_tasks: {e}")
         return f"Error retrieving project tasks: {str(e)}"
+
+@mcp.tool()
+async def get_inbox_tasks() -> str:
+    """Get all tasks from TickTick Inbox."""
+    if not ticktick:
+        if not initialize_client():
+            return "Failed to initialize TickTick client. Please check your API credentials."
+    
+    inbox_id = os.getenv("TICKTICK_INBOX_ID")
+    if not inbox_id:
+        return "Inbox ID not configured. Please set TICKTICK_INBOX_ID in .env file."
+    
+    return await get_project_tasks(inbox_id)
 
 @mcp.tool()
 async def get_task(project_id: str, task_id: str) -> str:
@@ -588,7 +624,7 @@ async def get_all_tasks() -> str:
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -617,7 +653,7 @@ async def get_tasks_by_priority(priority_id: int) -> str:
         return f"Invalid priority_id. Valid values: {list(PRIORITY_MAP.keys())}"
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -639,7 +675,7 @@ async def get_tasks_due_today() -> str:
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -660,7 +696,7 @@ async def get_overdue_tasks() -> str:
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -681,7 +717,7 @@ async def get_tasks_due_tomorrow() -> str:
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -710,7 +746,7 @@ async def get_tasks_due_in_days(days: int) -> str:
         return "Days must be a non-negative integer."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -732,7 +768,7 @@ async def get_tasks_due_this_week() -> str:
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         
@@ -771,7 +807,7 @@ async def search_tasks(search_term: str) -> str:
         return "Search term cannot be empty."
     
     try:
-        projects = ticktick.get_projects()
+        projects = _get_projects_with_inbox()
         if 'error' in projects:
             return f"Error fetching projects: {projects['error']}"
         

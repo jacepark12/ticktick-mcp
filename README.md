@@ -100,6 +100,19 @@ The server handles token refresh automatically, so you won't need to reauthentic
 
 3. Follow the same authentication steps as for TickTick
 
+## Inbox ID Configuration (Optional)
+
+The Inbox is a special project in TickTick. To enable tools that specifically target the Inbox (like `get_inbox_tasks`) or to include Inbox tasks in general searches:
+
+1. Log in to the web version of [TickTick](https://ticktick.com) or [Dida365](https://dida365.com).
+2. Press **F12** to open Developer Tools.
+3. Click on the **"Inbox"** folder in the sidebar.
+4. In the **"Network"** tab, look for API requests and find the ID starting with "inbox" (e.g., `inbox123456789`).
+5. Add this ID to your `.env` file:
+   ```env
+   TICKTICK_INBOX_ID=inbox123456789
+   ```
+
 ## Usage with Claude for Desktop
 
 1. Install [Claude for Desktop](https://claude.ai/download)
@@ -138,6 +151,7 @@ Once connected, you'll see the TickTick MCP server tools available in Claude, in
 | `get_projects` | List all your TickTick projects | None |
 | `get_project` | Get details about a specific project | `project_id` |
 | `get_project_tasks` | List all tasks in a project | `project_id` |
+| `get_inbox_tasks` | List all tasks in your Inbox | None |
 | `get_task` | Get details about a specific task | `project_id`, `task_id` |
 | `create_task` | Create a new task | `title`, `project_id`, `content` (optional), `start_date` (optional), `due_date` (optional), `priority` (optional) |
 | `update_task` | Update an existing task | `task_id`, `project_id`, `title` (optional), `content` (optional), `start_date` (optional), `due_date` (optional), `priority` (optional) |
@@ -151,9 +165,9 @@ Once connected, you'll see the TickTick MCP server tools available in Claude, in
 ### Task Retrieval & Search
 | Tool | Description | Parameters |
 |------|-------------|------------|
-| `get_all_tasks` | Get all tasks from all projects | None |
-| `get_tasks_by_priority` | Get tasks filtered by priority level | `priority_id` (0: None, 1: Low, 3: Medium, 5: High) |
-| `search_tasks` | Search tasks by title, content, or subtasks | `search_term` |
+| `get_all_tasks` | Get all tasks (including Inbox if configured) | None |
+| `get_tasks_by_priority` | Get tasks filtered by priority level | `priority_id` |
+| `search_tasks` | Search tasks across all projects (including Inbox) | `search_term` |
 
 ### Date-Based Task Retrieval
 | Tool | Description | Parameters |
