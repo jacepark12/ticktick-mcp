@@ -3,7 +3,7 @@ import json
 import os
 import logging
 from datetime import datetime, timezone, date, timedelta
-from typing import Dict, List, Any, Optional
+from typing import cast, Dict, List, Any, Optional
 
 from mcp.server.fastmcp import FastMCP
 from dotenv import load_dotenv
@@ -159,29 +159,71 @@ async def get_project(project_id: str) -> str:
         return f"Error retrieving project: {str(e)}"
 
 @mcp.tool()
-async def get_project_tasks(project_id: str) -> str:
+async def get_project_tasks(project_id: str, include_completed: bool = False) -> str:
     """
     Get all tasks in a specific project.
     
     Args:
         project_id: ID of the project
+        include_completed: Whether to include completed tasks (default: False for backward compatibility)
     """
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
     
     try:
+        # Get active tasks from the project data endpoint
         project_data = ticktick.get_project_with_data(project_id)
         if 'error' in project_data:
             return f"Error fetching project data: {project_data['error']}"
         
-        tasks = project_data.get('tasks', [])
-        if not tasks:
-            return f"No tasks found in project '{project_data.get('project', {}).get('name', project_id)}'."
+        active_tasks = project_data.get('tasks', [])
+        project_name = project_data.get('project', {}).get('name', project_id) if isinstance(project_data.get('project'), dict) else project_id
         
-        result = f"Found {len(tasks)} tasks in project '{project_data.get('project', {}).get('name', project_id)}':\n\n"
-        for i, task in enumerate(tasks, 1):
-            result += f"Task {i}:\n" + format_task(task) + "\n"
+        # If completed tasks are not requested, return only active tasks
+        if not include_completed:
+            if not active_tasks:
+                return f"No active tasks found in project '{project_name}'."
+            
+            result = f"Found {len(active_tasks)} active task(s) in project '{project_name}':\n\n"
+            for i, task in enumerate(active_tasks, 1):
+                result += f"Task {i}:\n" + format_task(task) + "\n"
+            
+            return result
+        
+        # Get completed tasks from the task endpoint (only if requested)
+        completed_response = ticktick.get_project_completed_tasks(project_id)
+        completed_tasks = []
+        
+        # Handle the response format (could be a list directly or wrapped in a dict)
+        if isinstance(completed_response, list):
+            completed_tasks = completed_response
+        elif isinstance(completed_response, dict) and 'tasks' in completed_response:
+            completed_tasks = completed_response.get('tasks', [])
+        elif isinstance(completed_response, dict) and not 'error' in completed_response:
+            # Try to extract tasks if they're in the dict
+            logger.info(f"Completed tasks response keys: {list(completed_response.keys()) if isinstance(completed_response, dict) else 'not a dict'}")
+        
+        # If no tasks found
+        total_tasks = len(active_tasks) + len(completed_tasks)
+        if total_tasks == 0:
+            return f"No tasks found in project '{project_name}'."
+        
+        result = f"Found {total_tasks} total tasks in project '{project_name}':\n\n"
+        
+        # Show active tasks
+        if active_tasks:
+            result += f"Active Tasks ({len(active_tasks)}):\n"
+            for i, task in enumerate(active_tasks, 1):
+                result += f"Task {i}:\n" + format_task(task) + "\n"
+        else:
+            result += "No active tasks.\n\n"
+        
+        # Show completed tasks
+        if completed_tasks:
+            result += f"\nCompleted Tasks ({len(completed_tasks)}):\n"
+            for i, task in enumerate(completed_tasks, 1):
+                result += f"Task {i}:\n" + format_task(task) + "\n"
         
         return result
     except Exception as e:
@@ -215,10 +257,11 @@ async def get_task(project_id: str, task_id: str) -> str:
 async def create_task(
     title: str, 
     project_id: str, 
-    content: str = None, 
-    start_date: str = None, 
-    due_date: str = None, 
-    priority: int = 0
+    content: str = "", 
+    start_date: str = "", 
+    due_date: str = "", 
+    priority: int = 0,
+    is_all_day: bool = False
 ) -> str:
     """
     Create a new task in TickTick.
@@ -230,6 +273,7 @@ async def create_task(
         start_date: Start date in ISO format YYYY-MM-DDThh:mm:ss+0000 (optional)
         due_date: Due date in ISO format YYYY-MM-DDThh:mm:ss+0000 (optional)
         priority: Priority level (0: None, 1: Low, 3: Medium, 5: High) (optional)
+        is_all_day: Whether this is an all-day event (default: False). Set to True for date-only events to avoid timezone drift
     """
     if not ticktick:
         if not initialize_client():
@@ -255,7 +299,8 @@ async def create_task(
             content=content,
             start_date=start_date,
             due_date=due_date,
-            priority=priority
+            priority=priority,
+            is_all_day=is_all_day
         )
         
         if 'error' in task:
@@ -270,11 +315,11 @@ async def create_task(
 async def update_task(
     task_id: str,
     project_id: str,
-    title: str = None,
-    content: str = None,
-    start_date: str = None,
-    due_date: str = None,
-    priority: int = None
+    title: str | None= None,
+    content: str | None= None,
+    start_date: str | None= None,
+    due_date: str | None= None,
+    priority: int | None = None
 ) -> str:
     """
     Update an existing task in TickTick.
@@ -838,10 +883,11 @@ async def batch_create_tasks(tasks: List[Dict[str, Any]]) -> str:
                 # Extract task parameters with defaults
                 title = task_data['title']
                 project_id = task_data['project_id']
-                content = task_data.get('content')
-                start_date = task_data.get('start_date')
-                due_date = task_data.get('due_date')
+                content = cast(str, task_data.get('content'))
+                start_date = cast(str, task_data.get('start_date'))
+                due_date = cast(str, task_data.get('due_date'))
                 priority = task_data.get('priority', 0)
+                is_all_day = task_data.get('is_all_day', False)
                 
                 # Create the task
                 result = ticktick.create_task(
@@ -850,7 +896,8 @@ async def batch_create_tasks(tasks: List[Dict[str, Any]]) -> str:
                     content=content,
                     start_date=start_date,
                     due_date=due_date,
-                    priority=priority
+                    priority=priority,
+                    is_all_day=is_all_day
                 )
                 
                 if 'error' in result:
