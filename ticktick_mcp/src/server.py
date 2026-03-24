@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import logging
 from datetime import datetime, timezone, date, timedelta
 from typing import Dict, List, Any, Optional
@@ -16,6 +17,16 @@ logger = logging.getLogger(__name__)
 
 # Create FastMCP server
 mcp = FastMCP("ticktick")
+
+def _normalize_iso_date(date_str: str) -> str:
+    """Normalize ISO 8601 date strings for datetime.fromisoformat().
+
+    Handles timezone offsets without colons (e.g. +0530 -> +05:30)
+    and the Z suffix, which fromisoformat() doesn't support in Python < 3.11.
+    """
+    s = date_str.replace("Z", "+00:00")
+    # Add colon to timezone offset if missing: +0530 -> +05:30, -0800 -> -08:00
+    return re.sub(r'([+-])(\d{2})(\d{2})$', r'\1\2:\3', s)
 
 # Create TickTick client
 ticktick = None
@@ -244,11 +255,10 @@ async def create_task(
         for date_str, date_name in [(start_date, "start_date"), (due_date, "due_date")]:
             if date_str:
                 try:
-                    # Try to parse the date to validate it
-                    datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                    datetime.fromisoformat(_normalize_iso_date(date_str))
                 except ValueError:
                     return f"Invalid {date_name} format. Use ISO format: YYYY-MM-DDThh:mm:ss+0000"
-        
+
         task = ticktick.create_task(
             title=title,
             project_id=project_id,
@@ -301,11 +311,10 @@ async def update_task(
         for date_str, date_name in [(start_date, "start_date"), (due_date, "due_date")]:
             if date_str:
                 try:
-                    # Try to parse the date to validate it
-                    datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                    datetime.fromisoformat(_normalize_iso_date(date_str))
                 except ValueError:
                     return f"Invalid {date_name} format. Use ISO format: YYYY-MM-DDThh:mm:ss+0000"
-        
+
         task = ticktick.update_task(
             task_id=task_id,
             project_id=project_id,
@@ -521,15 +530,7 @@ def _validate_task_data(task_data: Dict[str, Any], task_index: int) -> Optional[
         date_str = task_data.get(date_field)
         if date_str:
             try:
-                # Try to parse the date to validate it
-                # Handle both with and without timezone info
-                if date_str.endswith('Z'):
-                    datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-                elif '+' in date_str or date_str.endswith(('00', '30')):
-                    datetime.fromisoformat(date_str)
-                else:
-                    # Assume local timezone if no timezone specified
-                    datetime.fromisoformat(date_str)
+                datetime.fromisoformat(_normalize_iso_date(date_str))
             except ValueError:
                 return f"Task {task_index + 1}: Invalid {date_field} format '{date_str}'. Use ISO format: YYYY-MM-DDTHH:mm:ss or with timezone"
     
