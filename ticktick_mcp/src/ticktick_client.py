@@ -127,6 +127,7 @@ class TickTickClient:
             for key, value in env_content.items():
                 f.write(f"{key}={value}\n")
         
+        os.chmod(env_path, 0o600)
         logger.debug("Tokens saved to .env file")
     
     def _make_request(self, method: str, endpoint: str, data=None) -> Dict:
