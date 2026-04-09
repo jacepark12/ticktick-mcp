@@ -343,6 +343,7 @@ class TickTickAuth:
             for key, value in env_content.items():
                 f.write(f"{key}={value}\n")
         
+        os.chmod(env_path, 0o600)
         logger.info("Tokens saved to .env file")
 
 def setup_auth_cli():
