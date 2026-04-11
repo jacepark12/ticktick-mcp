@@ -75,6 +75,8 @@ def format_task(task: Dict) -> str:
     # Add content if available
     if task.get('content'):
         formatted += f"\nContent:\n{task.get('content')}\n"
+    if task.get('desc'):
+        formatted += f"\nDescription:\n{task.get('desc')}\n"
     
     # Add subtasks if available
     items = task.get('items', [])
