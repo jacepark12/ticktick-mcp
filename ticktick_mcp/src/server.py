@@ -192,7 +192,7 @@ async def get_project_tasks(project_id: str) -> str:
 async def get_task(project_id: str, task_id: str) -> str:
     """
     Get details about a specific task.
-    
+
     Args:
         project_id: ID of the project
         task_id: ID of the task
@@ -200,16 +200,53 @@ async def get_task(project_id: str, task_id: str) -> str:
     if not ticktick:
         if not initialize_client():
             return "Failed to initialize TickTick client. Please check your API credentials."
-    
+
     try:
         task = ticktick.get_task(project_id, task_id)
         if 'error' in task:
             return f"Error fetching task: {task['error']}"
-        
+
         return format_task(task)
     except Exception as e:
         logger.error(f"Error in get_task: {e}")
         return f"Error retrieving task: {str(e)}"
+
+@mcp.tool()
+async def get_child_tasks(project_id: str, task_id: str) -> str:
+    """
+    Get all child tasks of a specific task.
+
+    In TickTick, child tasks are separate task objects linked to a parent
+    via a parentId field. They are distinct from checklist items (items),
+    which are inline checkboxes stored inside the parent task itself.
+
+    Args:
+        project_id: ID of the project
+        task_id: ID of the parent task
+    """
+    if not ticktick:
+        if not initialize_client():
+            return "Failed to initialize TickTick client. Please check your API credentials."
+
+    try:
+        project_data = ticktick.get_project_with_data(project_id)
+        if 'error' in project_data:
+            return f"Error fetching project data: {project_data['error']}"
+
+        all_tasks = project_data.get('tasks', [])
+        children = [t for t in all_tasks if t.get('parentId') == task_id]
+
+        if not children:
+            return "No child tasks found for this task."
+
+        result = f"Found {len(children)} child task(s):\n\n"
+        for i, child in enumerate(children, 1):
+            result += f"Child Task {i}:\n" + format_task(child) + "\n"
+
+        return result
+    except Exception as e:
+        logger.error(f"Error in get_child_tasks: {e}")
+        return f"Error retrieving child tasks: {str(e)}"
 
 @mcp.tool()
 async def create_task(
