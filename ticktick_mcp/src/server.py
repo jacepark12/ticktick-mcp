@@ -436,40 +436,46 @@ async def delete_project(project_id: str) -> str:
 
 PRIORITY_MAP = {0: "None", 1: "Low", 3: "Medium", 5: "High"}
 
+# ── Timezone ─────────────────────────────────────────────────────
+_tz_hours = int(os.getenv('TICKTICK_TIMEZONE_OFFSET', '8'))
+_local_tz = timezone(timedelta(hours=_tz_hours))
+
 def _is_task_due_today(task: Dict[str, Any]) -> bool:
-    """Check if a task is due today."""
+    """Check if a task is due today (local timezone)."""
     due_date = task.get('dueDate')
     if not due_date:
         return False
     
     try:
-        task_due_date = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z").date()
-        today_date = datetime.now(timezone.utc).date()
+        task_due_utc = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z")
+        task_due_date = task_due_utc.astimezone(_local_tz).date()
+        today_date = datetime.now(_local_tz).date()
         return task_due_date == today_date
     except (ValueError, TypeError):
         return False
 
 def _is_task_overdue(task: Dict[str, Any]) -> bool:
-    """Check if a task is overdue."""
+    """Check if a task is overdue (local timezone)."""
     due_date = task.get('dueDate')
     if not due_date:
         return False
     
     try:
-        task_due = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z")
-        return task_due < datetime.now(timezone.utc)
+        task_due_utc = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z")
+        return task_due_utc.astimezone(_local_tz) < datetime.now(_local_tz)
     except (ValueError, TypeError):
         return False
 
 def _is_task_due_in_days(task: Dict[str, Any], days: int) -> bool:
-    """Check if a task is due in exactly X days."""
+    """Check if a task is due in exactly X days (local timezone)."""
     due_date = task.get('dueDate')
     if not due_date:
         return False
     
     try:
-        task_due_date = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z").date()
-        target_date = (datetime.now(timezone.utc) + timedelta(days=days)).date()
+        task_due_utc = datetime.strptime(due_date, "%Y-%m-%dT%H:%M:%S.%f%z")
+        task_due_date = task_due_utc.astimezone(_local_tz).date()
+        target_date = (datetime.now(_local_tz) + timedelta(days=days)).date()
         return task_due_date == target_date
     except (ValueError, TypeError):
         return False
