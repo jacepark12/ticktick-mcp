@@ -96,6 +96,7 @@ The server handles token refresh automatically, so you won't need to reauthentic
    TICKTICK_BASE_URL='https://api.dida365.com/open/v1'
    TICKTICK_AUTH_URL='https://dida365.com/oauth/authorize'
    TICKTICK_TOKEN_URL='https://dida365.com/oauth/token'
+   TICKTICK_TIMEZONE_OFFSET='8'           # Your UTC offset (e.g. 8 for Asia/Shanghai, default: 0)
    ```
 
 3. Follow the same authentication steps as for TickTick
