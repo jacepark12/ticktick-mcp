@@ -437,7 +437,7 @@ async def delete_project(project_id: str) -> str:
 PRIORITY_MAP = {0: "None", 1: "Low", 3: "Medium", 5: "High"}
 
 # ── Timezone ─────────────────────────────────────────────────────
-_tz_hours = int(os.getenv('TICKTICK_TIMEZONE_OFFSET', '8'))
+_tz_hours = int(os.getenv('TICKTICK_TIMEZONE_OFFSET', '0'))
 _local_tz = timezone(timedelta(hours=_tz_hours))
 
 def _is_task_due_today(task: Dict[str, Any]) -> bool:
